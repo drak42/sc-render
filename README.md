@@ -49,3 +49,7 @@ Use `--material NAME` for the whole model, or `--set PART=NAME` for some parts.
 - `./render --help`
 
 Not affiliated with SolidCraft or Blender.
+
+## Licence
+
+[MIT](LICENSE)
