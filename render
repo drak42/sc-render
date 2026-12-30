@@ -1,6 +1,36 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Usage: ./render MODEL.sc [options]    (./render --help lists them)
+# macOS and Linux. On Windows use render.cmd. Set BLENDER to use a Blender from somewhere else.
 D="$(cd "$(dirname "$0")" && pwd)"
 [ $# -eq 0 ] && set -- --help
 set -o pipefail
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P "$D/sc_render.py" -- "$@" 2>&1 | grep --line-buffered -vE '^(Fra:|Blender |$|Saved: |.*INFO: | Time: )'
+
+if [ -n "$BLENDER" ]; then
+  set -- "$BLENDER" -- "$@"
+else
+  for b in /Applications/Blender.app/Contents/MacOS/Blender "$HOME/Applications/Blender.app/Contents/MacOS/Blender" \
+           "$(command -v blender)" /snap/bin/blender "$HOME"/blender-*/blender /opt/blender*/blender; do
+    [ -f "$b" ] && [ -x "$b" ] && break
+    b=
+  done
+  if [ -n "$b" ]; then
+    set -- "$b" -- "$@"
+  elif command -v flatpak >/dev/null && flatpak info org.blender.Blender >/dev/null 2>&1; then
+    # Lets this one run start SolidCraft, which is outside Blender's sandbox. The Flatpak changes
+    # folder as it starts, so sc_render.py needs to be told where it was run from.
+    set -- flatpak run --talk-name=org.freedesktop.Flatpak --env=SC_RENDER_FOLDER="$PWD" org.blender.Blender -- "$@"
+  else
+    echo "Blender was not found. Install it from https://www.blender.org/download/ or set BLENDER to its full path." >&2
+    exit 1
+  fi
+fi
+
+# "$@" is now: how to start Blender, --, the options. Put Blender's own options before the --.
+n=$#; seen=
+while [ "$n" -gt 0 ]; do
+  if [ -z "$seen" ] && [ "$1" = -- ]; then
+    seen=1; set -- "$@" -b --factory-startup --python-exit-code 1 -P "$D/sc_render.py"
+  fi
+  set -- "$@" "$1"; shift; n=$((n - 1))
+done
+"$@" 2>&1 | grep --line-buffered -vE '^(Fra:|Blender |$|Saved: |.*INFO: | Time: |.*WARNING CUEW )'

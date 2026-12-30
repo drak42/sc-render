@@ -8,6 +8,44 @@
 | `.glb`, `.gltf` | Keeps part names and colours. |
 | `.stl`, `.obj` | Sizes are read as millimetres. An STL is one part, so `--set` and `--hide` are of little use. |
 
+## Windows, macOS and Linux
+
+The options are the same everywhere. Only the command differs:
+
+| | Command |
+|---|---|
+| macOS, Linux | `./render MODEL.sc` |
+| Windows, Command Prompt | `render.cmd MODEL.sc` |
+| Windows, PowerShell | `.\render.cmd MODEL.sc` |
+
+The examples here use `./render`. Those split over several lines with `\` need to go on one line in Windows.
+
+| | Where Blender is looked for | Where SolidCraft is looked for |
+|---|---|---|
+| Windows | `Program Files\Blender Foundation` (4.5 first, then the newest), then the `PATH` | `Program Files\SolidCraft`, `%LOCALAPPDATA%\Programs\SolidCraft`, then the `PATH` |
+| macOS | `/Applications`, `~/Applications`, then the `PATH` | `/Applications`, `~/Applications`, then the `PATH` |
+| Linux | The `PATH`, Snap, `~/blender-*` and `/opt/blender*`, then Flatpak | The `PATH`, `~/.local/bin`, Snap, then Flatpak |
+
+If yours is somewhere else, such as a portable copy, give the full path:
+
+```bash
+# macOS and Linux
+export BLENDER="$HOME/apps/blender/blender"
+export SOLIDCRAFT_CLI="$HOME/apps/solidcraft/bin/solidcraft-cli"
+```
+
+```bat
+rem Windows Command Prompt
+set "BLENDER=D:\Apps\Blender\blender.exe"
+set "SOLIDCRAFT_CLI=D:\Apps\SolidCraft\solidcraft-cli.exe"
+```
+
+**Linux notes**
+
+- SolidCraft's AppImage adds `solidcraft-cli` to `~/.local/bin` the first time you open it.
+- With Snap or Flatpak, keep models and this folder in your home folder, not in a hidden folder or `/tmp`.
+- With the Flatpak version of Blender, `render` allows that one run to start programs outside Blender's sandbox, because it has to start SolidCraft.
+
 ## A good way to work
 
 1. `./render MODEL.sc --list` to see the part names.
@@ -106,4 +144,4 @@ Part names ignore capitals. If two `--set` rules match a part, the last one wins
 4. Materials, lights, backdrop and camera are added.
 5. Cycles renders the picture and removes the noise. Two processor threads are left free, so the computer stays usable.
 
-`render` is a small launcher. Everything else is in `sc_render.py`, and materials are in the `MATERIALS` table at the top, so adding one is a single line.
+`render` and `render.cmd` are small launchers. Everything else is in `sc_render.py`, and materials are in the `MATERIALS` table at the top, so adding one is a single line.

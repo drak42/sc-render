@@ -15,10 +15,11 @@ The script exports the model, adds materials, sets up a photo studio, frames the
 
 ## What you need
 
-- A Mac with [Blender](https://www.blender.org/download/) in `/Applications` (written and tested with 4.5 LTS)
-- SolidCraft in `/Applications`, for `.sc` files (tested with 0.77.0)
+- Windows, macOS or Linux
+- [Blender](https://www.blender.org/download/) 4.5 LTS or newer (4.5 is the most tested)
+- SolidCraft, for `.sc` files (tested with 0.77.0)
 
-There is nothing else to install.
+There is nothing else to install. Both programs are found in their usual places; [the guide](docs/guide.md#windows-macos-and-linux) says where, and how to point to them somewhere else.
 
 ## Quick start
 
@@ -30,7 +31,13 @@ cd sc-render
 ./render examples/demo-wheel.sc --quality final     # full quality, can take half an hour
 ```
 
-Pictures are saved in the `renders` folder.
+**On Windows**, type `render.cmd` instead of `./render` (`.\render.cmd` in PowerShell):
+
+```bat
+render.cmd examples\demo-wheel.sc --quality final
+```
+
+No Git? Use **Code > Download ZIP** on GitHub and unzip it. Pictures are saved in the `renders` folder.
 
 ## Materials
 

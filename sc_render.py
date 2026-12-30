@@ -1,5 +1,7 @@
 """Lifelike renders of SolidCraft (.sc) models with Blender Cycles.
 
+On Windows, type render.cmd in place of ./render
+
   ./render MODEL.sc                                quick draft
   ./render MODEL.sc --quality final                full-quality picture
   ./render MODEL.sc --material black-nylon
@@ -9,12 +11,12 @@
 
 Also opens .glb, .gltf, .stl and .obj. Your model file is only read, never changed.
 """
-import argparse, math, os, subprocess, sys, tempfile, time
+import argparse, logging, math, os, shutil, subprocess, sys, tempfile, time, warnings
 import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
-CLI = '/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli'
+RENDERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'renders')
 # name: (colour, metallic, roughness, extra)
 MATERIALS = {
     'aluminium': ('#d0d2d4', 1, .28, 'brushed'), 'steel': ('#a5a7aa', 1, .22, ''),
@@ -59,12 +61,38 @@ def rgb(h):
     return [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in c] + [1]
 
 
+def solidcraft(folders):
+    """The command that starts SolidCraft's command-line tool. SOLIDCRAFT_CLI overrides the search.
+    folders: those a sandboxed SolidCraft must be able to use."""
+    own = os.environ.get('SOLIDCRAFT_CLI', '').strip('"')
+    missing = 'SolidCraft was not found. Install it, or set SOLIDCRAFT_CLI to the full path of solidcraft-cli.\nWithout it you can still render .glb, .gltf, .stl and .obj files.'
+    if sys.platform.startswith('linux'):
+        host = ['flatpak-spawn', '--host'] if os.path.exists('/.flatpak-info') else []   # Blender itself is a Flatpak
+        if own: return host + [own]
+        find = ('for c in solidcraft-cli "$HOME/.local/bin/solidcraft-cli" solidcraft.cli /snap/bin/solidcraft.cli; do command -v "$c" && exit; done; '
+                'flatpak info io.tangencylabs.solidcraft >/dev/null 2>&1 && echo flatpak')
+        try: found = subprocess.run(host + ['sh', '-c', find], capture_output=True, text=True).stdout.strip()
+        except OSError: found = ''
+        if not found: sys.exit(missing)
+        if found != 'flatpak': return host + [found]
+        return host + ['flatpak', 'run', *(f'--filesystem={d}' for d in folders), '--command=solidcraft-cli', 'io.tangencylabs.solidcraft']
+    if sys.platform == 'win32':
+        places = [os.path.join(os.environ.get(v, ''), *p, 'SolidCraft', 'solidcraft-cli.exe') for v, p in
+                  (('ProgramFiles', ()), ('LOCALAPPDATA', ('Programs',)), ('ProgramFiles(x86)', ()))]
+    else: places = [os.path.expanduser(p + '/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli') for p in ('', '~')]
+    cli = own or next((p for p in places if os.path.isfile(p)), None) or shutil.which('solidcraft-cli')
+    if not cli: sys.exit(missing)
+    return [cli]
+
+
 def load(path, tmp):
     ext = os.path.splitext(path)[1].lower()
     if ext == '.sc':
         glb = os.path.join(tmp, 'model.glb')
         print('Exporting from SolidCraft...', flush=True)
-        r = subprocess.run([CLI, 'run', '--in', path, '--out', glb, '--quality', 'fine', '--quiet'], capture_output=True, text=True)
+        cmd = solidcraft([os.path.dirname(path) + ':ro', tmp]) + ['run', '--in', path, '--out', glb, '--quality', 'fine', '--quiet']
+        try: r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        except OSError as e: sys.exit(f'Could not start SolidCraft ({cmd[0]}): {e.strerror}')
         if r.returncode or not os.path.exists(glb): sys.exit('SolidCraft could not export this model:\n' + (r.stderr or r.stdout)[-1500:])
         path, ext = glb, '.glb'
     if ext in ('.glb', '.gltf'): bpy.ops.import_scene.gltf(filepath=path); mm = .001
@@ -197,7 +225,11 @@ def studio(a, obs):
         o.rotation_euler = (mid - o.location).to_track_quat('-Z', 'Y').to_euler()
     w = bpy.data.worlds.new('Studio'); sc.world = w; w.use_nodes = True; t = w.node_tree
     env = t.nodes.new('ShaderNodeTexEnvironment')
-    hdri = os.path.abspath(os.path.expanduser(a.hdri)) if a.hdri else os.path.join(bpy.utils.resource_path('LOCAL'), 'datafiles/studiolights/world/studio.exr')
+    if a.hdri: hdri = os.path.abspath(os.path.expanduser(a.hdri))
+    else:   # Linux packages keep Blender's own files in the SYSTEM folder
+        places = [os.path.join(bpy.utils.resource_path(k), 'datafiles', 'studiolights', 'world', 'studio.exr') for k in ('LOCAL', 'SYSTEM')]
+        hdri = next((p for p in places if os.path.isfile(p)), None)
+        if not hdri: sys.exit("Blender's studio lighting is missing from this copy. Use --hdri with your own .hdr or .exr file.")
     env.image = bpy.data.images.load(hdri); bg = t.nodes['Background']; bg.inputs['Strength'].default_value = .45
     if a.hdri: t.links.new(env.outputs[0], bg.inputs['Color'])
     else:   # neutral studio light, so metals and whites are not tinted
@@ -221,14 +253,28 @@ def studio(a, obs):
     cam.dof.focus_distance = max(.05, d - float(np.percentile(z, 80)))
 
 
+def workspace():
+    """A temporary folder. On Linux it is in the renders folder, because Flatpak and Snap apps each have their own /tmp."""
+    if sys.platform.startswith('linux'):
+        try: os.makedirs(RENDERS, exist_ok=True); return tempfile.TemporaryDirectory(prefix='tmp-', dir=RENDERS, ignore_cleanup_errors=True)
+        except OSError: pass
+    return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+
+
 def main():
+    for s in (sys.stdout, sys.stderr): s.reconfigure(errors='replace')   # part names a Windows console cannot show
+    if bpy.app.version < (4, 5, 0): sys.exit(f'This needs Blender 4.5 or newer; found {bpy.app.version_string}. Get it from https://www.blender.org/download/ or set BLENDER.')
+    warnings.simplefilter('ignore', DeprecationWarning)   # settings Blender 4.5 still needs and 5 does not
+    logging.disable(logging.INFO)   # the importer's own progress messages
+    folder = os.environ.get('SC_RENDER_FOLDER')   # set by the launcher for the Flatpak version of Blender
+    if folder and os.path.isdir(folder): os.chdir(folder)
     a = options(); path = os.path.abspath(os.path.expanduser(a.model)); start = time.time()
     if not os.path.isfile(path): sys.exit(f'File not found: {path}')
     if a.hdri and not os.path.isfile(os.path.expanduser(a.hdri)): sys.exit(f'HDRI not found: {a.hdri}')
     bpy.ops.wm.read_factory_settings(use_empty=True)
     import addon_utils
     addon_utils.enable('cycles'); addon_utils.enable('io_scene_gltf2')
-    with tempfile.TemporaryDirectory() as tmp:
+    with workspace() as tmp:
         obs, mm, ext = load(path, tmp)
         if a.list:
             print(f'{len(obs)} part(s):'); [print('  ', label(o)) for o in obs]; return
@@ -245,13 +291,15 @@ def main():
         r.engine = 'CYCLES'; r.resolution_x, r.resolution_y, r.resolution_percentage = w, h, 100
         apply_materials(obs, a, mm); studio(a, obs)
         c = sc.cycles; c.device = 'CPU'; c.samples = samples; c.use_adaptive_sampling = True; c.adaptive_threshold = noise
-        c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'; c.max_bounces = 10; c.transmission_bounces = 10; c.sample_clamp_indirect = 8
-        r.threads_mode = 'FIXED'; r.threads = max(1, (os.cpu_count() or 4) - 2)   # leaves the Mac usable
+        c.max_bounces = 10; c.transmission_bounces = 10; c.sample_clamp_indirect = 8
+        try: c.denoiser = 'OPENIMAGEDENOISE'; c.use_denoising = True
+        except TypeError: c.use_denoising = False; print('  This Blender cannot remove noise, so the picture will be grainier.')
+        r.threads_mode = 'FIXED'; r.threads = max(1, (os.cpu_count() or 4) - 2)   # leaves the computer usable
         sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'; sc.view_settings.exposure = a.brightness
         r.image_settings.file_format = 'PNG'; r.image_settings.color_mode = 'RGBA' if a.background == 'none' else 'RGB'
         if a.out: out = os.path.abspath(os.path.expanduser(a.out)); out += '' if out.lower().endswith('.png') else '.png'
         else:
-            d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'renders'); stem = f'{os.path.splitext(os.path.basename(path))[0]}-{a.quality}'
+            d = RENDERS; stem = f'{os.path.splitext(os.path.basename(path))[0]}-{a.quality}'
             n = 1
             while os.path.exists(os.path.join(d, f'{stem}-{n:02d}.png')): n += 1
             out = os.path.join(d, f'{stem}-{n:02d}.png')

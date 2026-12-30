@@ -1,0 +1,4 @@
+* text=auto
+render text eol=lf
+*.cmd text eol=crlf
+*.sc binary
